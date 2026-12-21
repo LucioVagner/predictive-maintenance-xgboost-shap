@@ -1,138 +1,124 @@
-# Predictive Maintenance with XGBoost & SHAP
+# Predictive Maintenance | XGBoost + SHAP
 
-**English overview:** An academic/portfolio machine-learning pipeline for industrial equipment failure prediction using XGBoost, sensor-like tabular features and SHAP explanations. The project includes data preprocessing, training, evaluation, a Jupyter notebook and reusable Python modules.
+Machine-learning pipeline for binary equipment failure classification from tabular sensor-like readings. It includes reproducible training, batch inference, evaluation against a majority-class baseline and SHAP explanations.
 
-**Scope:** The AI4I 2020 dataset is synthetic. Results on this benchmark do not establish reliability on real industrial equipment; external validation is required before operational use. The Portuguese documentation below describes the implementation and execution steps.
+O projeto demonstra como transformar medições de temperatura, torque, rotação e desgaste de uma ferramenta em uma estimativa de risco de falha. O objetivo é apoiar a análise de dados industriais, não substituir sistemas de segurança ou manutenção.
 
-[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![XGBoost](https://img.shields.io/badge/model-XGBoost-orange.svg)](https://xgboost.readthedocs.io/)
-[![SHAP](https://img.shields.io/badge/explainability-SHAP-red.svg)](https://shap.readthedocs.io/)
+## Resultados
 
-Este repositório contém um projeto completo de Ciência de Dados e Machine Learning voltado para **Manutenção Preditiva Industrial**. O objetivo é prever a ocorrência de falhas em máquinas com base em medições de sensores e interpretar o impacto de cada variável na predição utilizando **SHAP (SHapley Additive exPlanations)**.
+Experimento reproduzido com as 10.000 amostras do AI4I 2020, usando divisão estratificada 80/20 e seed 42. O conjunto de teste contém 68 falhas em 2.000 registros.
 
----
+| Métrica | Baseline (classe majoritária) | XGBoost |
+|---|---:|---:|
+| Accuracy | 96,60% | 98,80% |
+| Balanced accuracy | 50,00% | 85,90% |
+| Precision | 0,00% | 90,74% |
+| Recall | 0,00% | 72,06% |
+| F1 | 0,00% | 80,33% |
+| Average precision | 3,40% | 81,01% |
+| ROC-AUC | 0,5000 | 0,9692 |
 
-## 📌 Contexto e Objetivo
+O modelo detectou 49 das 68 falhas e produziu 5 falsos positivos. Ainda deixou 19 falhas sem detecção; por isso, acurácia isolada não é suficiente para avaliar a aplicação.
 
-Na indústria moderna, o monitoramento contínuo de variáveis de operação (temperatura, velocidade rotacional, torque e desgaste de componentes) permite a transição da manutenção reativa ou preventiva tradicional para a **manutenção preditiva**.
+![Matriz de confusão no conjunto de teste](reports/figures/confusion_matrix.png)
 
-Principais benefícios:
-- Redução de tempo de parada não planejada (*downtime*).
-- Otimização do ciclo de vida útil de ferramentas.
-- Transparência e explicabilidade nas decisões do modelo via SHAP para suporte à tomada de decisão de engenheiros e operadores.
+### Interpretabilidade
 
----
+![Distribuição dos valores SHAP](reports/figures/shap_beeswarm.png)
 
-## 🗂️ Estrutura do Projeto
+O gráfico apresenta os efeitos das variáveis sobre a saída do modelo em uma amostra de até 1.000 registros de teste. Valores SHAP explicam o comportamento do modelo, não comprovam relações causais.
 
-A organização dos arquivos segue as melhores práticas para projetos de Machine Learning:
+Métricas completas: [reports/metrics.json](reports/metrics.json).
+
+## Dados
+
+Fonte: [AI4I 2020 Predictive Maintenance Dataset (UCI Machine Learning Repository)](https://doi.org/10.24432/C5HS5C), 2020. Dados licenciados sob [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+| Variável | Descrição |
+|---|---|
+| `Type` | Tipo de produto (L, M, H) |
+| `Air temperature [K]` | Temperatura do ar |
+| `Process temperature [K]` | Temperatura do processo |
+| `Rotational speed [rpm]` | Velocidade rotacional |
+| `Torque [Nm]` | Torque |
+| `Tool wear [min]` | Desgaste acumulado |
+| `Machine failure` | Alvo binário do treinamento |
+
+Os identificadores e indicadores específicos de falha (TWF, HDF, PWF, OSF, RNF) são excluídos do conjunto de atributos para evitar vazamento de informação sobre o alvo.
+
+## Arquitetura
 
 ```text
-predictive-maintenance-xgboost-shap/
-├── data/
-│   ├── raw/                       # Dados brutos originais (ai4i2020.csv)
-│   └── processed/                 # Dados limpos e preparados (machine-failure.csv)
-├── models/                        # Artefatos e modelos treinados serializados (.joblib)
-├── notebooks/                     # Jupyter Notebooks de exploração e prototipagem
-│   └── exploration_data.ipynb     # Análise exploratória, treino e interpretabilidade
-├── reports/
-│   └── figures/                   # Gráficos, matrizes de confusão e visualizações SHAP
-├── src/                           # Código-fonte modular e reutilizável
-│   ├── __init__.py                # Inicializador do pacote
-│   ├── preprocessing.py          # Limpeza, divisão e transformação de features
-│   ├── train.py                  # Treinamento, métricas e persistência do modelo
-│   ├── explain.py                # Explicabilidade com SHAP e geração de gráficos
-│   └── pipeline.py               # Pipeline ponta a ponta (entrypoint)
-├── .gitignore                     # Arquivos e pastas ignorados pelo Git
-├── requirements.txt               # Dependências do projeto
-└── README.md                      # Documentação completa do projeto
+CSV → validação → divisão estratificada ──→ treino: encoder + XGBoost
+                                └────────→ teste: métricas + SHAP
+                                                 ↓
+CSV de entrada → pipeline salvo (.joblib) → probabilidades e classes
 ```
 
----
+O encoder é ajustado somente com o conjunto de treino e salvo com o classificador. A inferência aplica exatamente a mesma transformação aos dados de entrada. Categorias inéditas são tratadas pelo encoder; colunas obrigatórias ausentes e números inválidos são rejeitados.
 
-## 📊 Dataset
+## Executar
 
-O projeto utiliza o **AI4I 2020 Predictive Maintenance Dataset**, composto por 10.000 instâncias com dados sintéticos que refletem com precisão ambientes industriais reais.
+Testado com Python 3.12.
+ Para reproduzir com as versões diretas utilizadas no experimento, instale `requirements-repro.txt`.
 
-### Variáveis utilizadas:
-| Feature | Tipo | Descrição |
-| :--- | :--- | :--- |
-| `Type` | Categórica | Variante de qualidade do produto (L, M, H) |
-| `Air temperature [K]` | Numérica | Temperatura do ar ambiente em Kelvin |
-| `Process temperature [K]` | Numérica | Temperatura do processo em Kelvin |
-| `Rotational speed [rpm]` | Numérica | Velocidade de rotação calculada a partir da potência |
-| `Torque [Nm]` | Numérica | Torque aplicado ao equipamento |
-| `Tool wear [min]` | Numérica | Tempo de desgaste acumulado da ferramenta |
-| **`Machine failure`** | **Alvo (Target)** | Indicador binário de falha (0 = sem falha, 1 = com falha) |
-
----
-
-## ⚙️ Metodologia e Pipeline
-
-1. **Limpeza e Seleção de Features:**
-   - Remoção de identificadores não preditivos (`UDI`, `Product ID`) e subtipos de falha (`TWF`, `HDF`, `PWF`, `OSF`, `RNF`), focando na predição global de falha da máquina.
-2. **Divisão Estratificada:**
-   - Divisão treino/teste (80/20) com estratificação para manter a proporção da classe minoritária (falha).
-3. **Pré-processamento:**
-   - `OneHotEncoder` na variável categórica `Type`.
-   - `ColumnTransformer` para tratamento integrado no fluxo de modelagem.
-4. **Modelagem:**
-   - Classificador `XGBClassifier` (Extreme Gradient Boosting), adequado para dados tabulares desbalanceados.
-5. **Avaliação:**
-   - Avaliação com foco em métricas de classificação: Acurácia, Precisão, Recall, F1-Score e Matriz de Confusão.
-6. **Interpretabilidade (XAI):**
-   - Utilização do `shap.TreeExplainer` para cálculo dos valores de Shapley e geração do gráfico *beeswarm* revelando a importância e a direção do impacto de cada feature.
-
----
-
-## 🚀 Como Executar
-
-### 1. Clonar o repositório
 ```bash
-git clone https://github.com/luciovagner/predictive-maintenance-xgboost-shap.git
+git clone https://github.com/LucioVagner/predictive-maintenance-xgboost-shap.git
 cd predictive-maintenance-xgboost-shap
-```
-
-### 2. Criar e ativar o ambiente virtual
-```bash
-# Linux / macOS
 python3 -m venv .venv
 source .venv/bin/activate
-
-# Windows
-python -m venv .venv
-.venv\Scripts\activate
-```
-
-### 3. Instalar dependências
-```bash
-pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-### 4. Executar o pipeline completo
-Para executar todo o fluxo (processamento dos dados, treino do modelo, avaliação e geração dos gráficos SHAP):
-```bash
+python -m pip install -r requirements.txt
 python -m src.pipeline
 ```
 
-### 5. Explorar via Jupyter Notebook
-Para visualizar os experimentos e gráficos interativos:
+Artefatos gerados:
+
+- `models/xgboost_pipeline.joblib`: encoder e classificador ajustados.
+- `data/processed/machine-failure.csv`: dados tratados.
+- `reports/metrics.json`: métricas do modelo e baseline.
+- `reports/figures/`: matriz de confusão e SHAP.
+
+### Prever novas amostras
+
+Prepare um CSV com as seis variáveis de entrada:
+
+```csv
+Type,Air temperature [K],Process temperature [K],Rotational speed [rpm],Torque [Nm],Tool wear [min]
+M,298.1,308.6,1551,42.8,0
+L,300.1,310.0,1420,55.2,180
+```
+
 ```bash
+python -m src.predict --input exemplo.csv --output reports/predictions.csv
+```
+
+O arquivo de saída preserva as colunas de entrada e adiciona `failure_probability` e `predicted_failure` (limiar padrão de decisão: 0,5). Carregue apenas artefatos joblib confiáveis.
+
+### Testes e notebook
+
+```bash
+python -m unittest discover -s tests -v
+python -m pip install -r requirements-notebook.txt
 jupyter lab notebooks/exploration_data.ipynb
 ```
 
----
+O notebook original é mantido como registro da exploração. Os resultados desta documentação são gerados pelo pipeline em `src/`.
 
-## 📈 Interpretabilidade com SHAP
+## Estrutura
 
-A análise com SHAP permite entender:
-- Quais características mais contribuem para o risco de falha (ex.: alto desgaste da ferramenta `Tool wear [min]` e combinações extremas de `Torque [Nm]` e `Rotational speed [rpm]`).
-- O comportamento individual e global das predições, viabilizando intervenções preventivas direcionadas.
+```text
+data/           Dataset bruto e versão processada
+notebooks/      Exploração dos dados
+src/            Pré-processamento, treinamento, avaliação, SHAP e inferência
+tests/          Validação de entradas e persistência do pipeline
+models/         Artefatos locais
+reports/        Métricas e figuras reproduzíveis
+```
 
----
+## Limitações e próximos passos
 
-## 📝 Licença
+O AI4I é um dataset sintético. Este experimento de classificação, em uma única divisão aleatória, não mede tempo até a falha, não avalia degradação temporal e não estabelece confiabilidade em máquinas reais. Antes de uso operacional, seriam necessários dados reais, validação temporal, calibração do risco e seleção do limiar considerando os custos de falsos negativos e falsos positivos.
 
-Este projeto está sob a licença MIT. Consulte o arquivo [LICENSE](LICENSE) para mais detalhes.
+## Licença
+
+Código sob [MIT](LICENSE). O dataset possui a licença indicada na seção Dados.

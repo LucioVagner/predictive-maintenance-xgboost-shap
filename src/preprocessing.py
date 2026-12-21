@@ -1,91 +1,71 @@
-"""
-Data preprocessing module for Predictive Maintenance.
-Handles loading, cleaning, feature selection, and transformation.
-"""
-
-from typing import Tuple, List
+import numpy as np
 import pandas as pd
+from sklearn.compose import ColumnTransformer
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import OneHotEncoder
-from sklearn.compose import ColumnTransformer
 
-CATEGORICAL_FEATURES: List[str] = ['Type']
-
-NUMERIC_FEATURES: List[str] = [
-    'Air temperature [K]',
-    'Process temperature [K]',
-    'Rotational speed [rpm]',
-    'Torque [Nm]',
-    'Tool wear [min]'
+CATEGORICAL_FEATURES = ["Type"]
+NUMERIC_FEATURES = [
+    "Air temperature [K]",
+    "Process temperature [K]",
+    "Rotational speed [rpm]",
+    "Torque [Nm]",
+    "Tool wear [min]",
 ]
-
-FEATURE_COLUMNS: List[str] = CATEGORICAL_FEATURES + NUMERIC_FEATURES
-TARGET_COLUMN: str = 'Machine failure'
-
-DROP_COLUMNS: List[str] = [
-    'UDI',
-    'Product ID',
-    'TWF',
-    'HDF',
-    'PWF',
-    'OSF',
-    'RNF'
-]
-
-FEATURE_NAMES_SAFE: List[str] = [
-    'Type_H',
-    'Type_L',
-    'Type_M',
-    'Air_temperature_K',
-    'Process_temperature_K',
-    'Rotational_speed_rpm',
-    'Torque_Nm',
-    'Tool_wear_min'
-]
+FEATURE_COLUMNS = CATEGORICAL_FEATURES + NUMERIC_FEATURES
+TARGET_COLUMN = "Machine failure"
+DROP_COLUMNS = ["UDI", "Product ID", "TWF", "HDF", "PWF", "OSF", "RNF"]
 
 
-def load_data(filepath: str) -> pd.DataFrame:
-    """Loads dataset from CSV file."""
+def load_data(filepath):
     return pd.read_csv(filepath)
 
 
-def clean_data(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Cleans raw dataset by removing identification and specific failure indicators
-    to prepare for binary failure classification.
-    """
-    existing_drop_cols = [col for col in DROP_COLUMNS if col in df.columns]
-    return df.drop(columns=existing_drop_cols)
+def validate_features(df):
+    missing = [column for column in FEATURE_COLUMNS if column not in df]
+    if missing:
+        raise ValueError(f"Missing feature columns: {', '.join(missing)}")
+    features = df[FEATURE_COLUMNS].copy()
+    if features.empty:
+        raise ValueError("No rows to process.")
+
+    categories = features["Type"].astype("string").str.strip()
+    if categories.isna().any() or categories.eq("").any():
+        raise ValueError("Type must not be missing or blank.")
+    features["Type"] = categories
+
+    for column in NUMERIC_FEATURES:
+        values = pd.to_numeric(features[column], errors="raise")
+        if not np.isfinite(values.to_numpy(dtype=float)).all():
+            raise ValueError(f"Invalid or missing numeric values in {column}.")
+        features[column] = values
+    return features
 
 
-def split_features_target(df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series]:
-    """Separates predictor features from the machine failure target."""
-    X = df[FEATURE_COLUMNS].copy()
-    y = df[TARGET_COLUMN].copy()
-    return X, y
+def clean_data(df):
+    X, y = split_features_target(df)
+    return X.assign(**{TARGET_COLUMN: y})
 
 
-def split_train_test(
-    X: pd.DataFrame,
-    y: pd.Series,
-    test_size: float = 0.2,
-    random_state: int = 42
-) -> Tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
-    """Performs stratified train-test split."""
+def split_features_target(df):
+    if TARGET_COLUMN not in df:
+        raise ValueError(f"Missing target column: {TARGET_COLUMN}")
+    X = validate_features(df)
+    y = pd.to_numeric(df[TARGET_COLUMN], errors="raise")
+    if not y.isin([0, 1]).all():
+        raise ValueError("Machine failure must contain only 0 and 1.")
+    return X, y.astype(int)
+
+
+def split_train_test(X, y, test_size=0.2, random_state=42):
     return train_test_split(
-        X,
-        y,
-        test_size=test_size,
-        random_state=random_state,
-        stratify=y
+        X, y, test_size=test_size, random_state=random_state, stratify=y
     )
 
 
-def build_preprocessor() -> ColumnTransformer:
-    """Creates a ColumnTransformer to encode categorical features and pass numerics."""
+def build_preprocessor():
     return ColumnTransformer(
-        transformers=[
-            ('cat', OneHotEncoder(handle_unknown='ignore'), CATEGORICAL_FEATURES)
-        ],
-        remainder='passthrough'
+        [("type", OneHotEncoder(handle_unknown="ignore", sparse_output=False), CATEGORICAL_FEATURES),
+         ("sensor", "passthrough", NUMERIC_FEATURES)],
+        verbose_feature_names_out=False,
     )
