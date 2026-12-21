@@ -1,76 +1,69 @@
-"""
-End-to-end execution pipeline for Predictive Maintenance.
-Loads data, trains XGBoost, evaluates metrics, and generates SHAP explanations.
-"""
+import argparse
+import json
+from pathlib import Path
+import numpy as np
 
-import os
-from src.preprocessing import (
-    load_data,
-    clean_data,
-    split_features_target,
-    split_train_test,
-    build_preprocessor,
-    FEATURE_NAMES_SAFE
-)
-from src.train import (
-    train_xgboost,
-    evaluate_model,
-    save_model
-)
-from src.explain import (
-    compute_shap_values,
-    save_beeswarm_plot
-)
+from sklearn.dummy import DummyClassifier
+from sklearn.metrics import ConfusionMatrixDisplay
+
+from src.explain import explain_pipeline, save_beeswarm_plot
+import matplotlib.pyplot as plt
+from src.preprocessing import clean_data, load_data, split_features_target, split_train_test
+from src.train import evaluate_model, save_model, train_pipeline
 
 
 def run_pipeline(
-    raw_data_path: str = "data/raw/ai4i2020.csv",
-    processed_data_path: str = "data/processed/machine-failure.csv",
-    model_output_path: str = "models/xgboost_model.joblib",
-    plot_output_path: str = "reports/figures/shap_beeswarm.png"
-) -> None:
-    """Executes the complete predictive maintenance pipeline."""
-    print(f"[1/5] Loading raw data from: {raw_data_path}")
-    raw_df = load_data(raw_data_path)
+    raw_data_path="data/raw/ai4i2020.csv",
+    processed_data_path="data/processed/machine-failure.csv",
+    model_output_path="models/xgboost_pipeline.joblib",
+    report_dir="reports",
+    skip_shap=False,
+):
+    cleaned = clean_data(load_data(raw_data_path))
+    processed = Path(processed_data_path)
+    processed.parent.mkdir(parents=True, exist_ok=True)
+    cleaned.to_csv(processed, index=False)
 
-    print(f"[2/5] Cleaning data and saving to: {processed_data_path}")
-    cleaned_df = clean_data(raw_df)
-    os.makedirs(os.path.dirname(processed_data_path), exist_ok=True)
-    cleaned_df.to_csv(processed_data_path, index=False)
-
-    print("[3/5] Preprocessing and splitting data...")
-    X, y = split_features_target(cleaned_df)
+    X, y = split_features_target(cleaned)
     X_train, X_test, y_train, y_test = split_train_test(X, y)
-
-    preprocessor = build_preprocessor()
-    X_train_encoded = preprocessor.fit_transform(X_train)
-    X_test_encoded = preprocessor.transform(X_test)
-
-    print("[4/5] Training XGBoost Classifier...")
-    model = train_xgboost(X_train_encoded, y_train)
-
-    metrics = evaluate_model(model, X_test_encoded, y_test)
-    print("\n--- Model Evaluation Metrics ---")
-    print(f"Accuracy : {metrics['accuracy']:.4f}")
-    print(f"Precision: {metrics['precision']:.4f}")
-    print(f"Recall   : {metrics['recall']:.4f}")
-    print(f"F1-Score : {metrics['f1_score']:.4f}")
-    print(f"Confusion Matrix:\n{metrics['confusion_matrix']}\n")
-
-    os.makedirs(os.path.dirname(model_output_path), exist_ok=True)
+    model = train_pipeline(X_train, y_train)
+    baseline = DummyClassifier(strategy="prior").fit(X_train, y_train)
+    report = {
+        "split": {"random_state": 42, "train_rows": len(X_train),
+                  "test_rows": len(X_test), "test_failures": int(y_test.sum())},
+        "xgboost": evaluate_model(model, X_test, y_test),
+        "baseline": evaluate_model(baseline, X_test, y_test),
+    }
+    report_dir = Path(report_dir)
+    figures = report_dir / "figures"
+    figures.mkdir(parents=True, exist_ok=True)
+    (report_dir / "metrics.json").write_text(json.dumps(report, indent=2) + "\n")
     save_model(model, model_output_path)
-    print(f"Model saved to: {model_output_path}")
 
-    print("[5/5] Generating SHAP explainability plot...")
-    shap_values = compute_shap_values(
-        model,
-        X_test_encoded,
-        feature_names=FEATURE_NAMES_SAFE
+    display = ConfusionMatrixDisplay(
+        np.asarray(report["xgboost"]["confusion_matrix"]),
+        display_labels=["No failure", "Failure"],
     )
-    save_beeswarm_plot(shap_values, plot_output_path)
-    print(f"SHAP beeswarm plot saved to: {plot_output_path}")
-    print("Pipeline completed successfully!")
+    display.plot(cmap="Blues", colorbar=False, values_format="d")
+    display.figure_.tight_layout()
+    display.figure_.savefig(figures / "confusion_matrix.png", dpi=160)
+    plt.close(display.figure_)
+    if not skip_shap:
+        save_beeswarm_plot(explain_pipeline(model, X_test), figures / "shap_beeswarm.png")
+    print(json.dumps(report, indent=2))
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Train and evaluate the failure classifier.")
+    parser.add_argument("--data", default="data/raw/ai4i2020.csv")
+    parser.add_argument("--processed", default="data/processed/machine-failure.csv")
+    parser.add_argument("--model", default="models/xgboost_pipeline.joblib")
+    parser.add_argument("--report-dir", default="reports")
+    parser.add_argument("--skip-shap", action="store_true")
+    args = parser.parse_args()
+    run_pipeline(args.data, args.processed, args.model, args.report_dir, args.skip_shap)
 
 
 if __name__ == "__main__":
-    run_pipeline()
+    main()
