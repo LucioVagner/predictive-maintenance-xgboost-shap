@@ -1,5 +1,9 @@
 # Predictive Maintenance with XGBoost & SHAP
 
+**English overview:** An academic/portfolio machine-learning pipeline for industrial equipment failure prediction using XGBoost, sensor-like tabular features and SHAP explanations. The project includes data preprocessing, training, evaluation, a Jupyter notebook and reusable Python modules.
+
+**Scope:** The AI4I 2020 dataset is synthetic. Results on this benchmark do not establish reliability on real industrial equipment; external validation is required before operational use. The Portuguese documentation below describes the implementation and execution steps.
+
 [![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![XGBoost](https://img.shields.io/badge/model-XGBoost-orange.svg)](https://xgboost.readthedocs.io/)
